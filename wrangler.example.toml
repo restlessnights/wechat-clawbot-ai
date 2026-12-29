@@ -23,3 +23,10 @@ compatibility_flags = ["nodejs_compat"]
 
 [ai]
 binding = "AI"
+
+# ---------- 外部记忆同步 API（/api/memory）----------
+# 不要把真实令牌写进本文件或提交到 Git。部署前用 Wrangler 设置为加密 Secret：
+#   npx wrangler secret put MEMORY_SYNC_TOKEN
+# 如需固定单用户的事实归属（多用户或空库首次同步时推荐），可另设普通变量或 Secret：
+#   npx wrangler secret put MEMORY_SYNC_USER_ID
+# 详细请求示例与当前用户解析规则见 README.md 的“外部记忆同步 API”章节。

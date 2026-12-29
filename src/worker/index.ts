@@ -23,6 +23,8 @@ export interface Env {
   CLAWBOT_QUEUE: Queue;
   DB: D1Database;
   ADMIN_PASSWORD?: string;
+  MEMORY_SYNC_TOKEN?: string;
+  MEMORY_SYNC_USER_ID?: string;
   AI_SYSTEM_PROMPT?: string;
   AI_MODEL?: string;
   ILINK_CONNECTION: DurableObjectNamespace;

@@ -18,6 +18,7 @@ import { handleChatMessages } from "../routes/chat-messages";
 import { handleMCP } from "../routes/mcp";
 import { handleSearchTest } from "../routes/search";
 import { handleScheduledMessagesRoute, handleFacts } from "../routes/scheduled-facts";
+import { handleMemory } from "../routes/memory";
 import { json } from "../utils";
 import { metrics, runHealthChecks, errorTracker } from "../utils/metrics";
 import { applyRateLimit } from "../utils/security";
@@ -57,6 +58,7 @@ export class Router {
     { path: "/api/search-test", method: "GET", handler: handleSearchTest, rateLimit: true, rateLimitMax: 10 },
     { path: "/api/scheduled-messages", handler: handleScheduledMessagesRoute, rateLimit: true, rateLimitMax: 30 },
     { path: "/api/facts", handler: handleFacts, rateLimit: true, rateLimitMax: 30 },
+    { path: "/api/memory", handler: handleMemory, rateLimit: true, rateLimitMax: 60 },
   ];
 
   async route(request: Request, env: Env): Promise<Response> {

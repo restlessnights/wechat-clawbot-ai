@@ -17,6 +17,7 @@
 | 💬 引用消息 | 支持识别微信引用消息，AI 可回复被引用内容 |
 | ⏰ 定时提醒 | `/提醒 <时间> <内容>` 设一次性/循环提醒（DO Alarm 精确到点），`/提醒列表`、`/提醒取消 <编号>` 管理 |
 | 🧠 用户事实 | AI 通过 `remember_fact` 记住长期事实（姓名/偏好/职业），对话前注入提示词，后台可人工管理 |
+| 🔄 记忆同步 API | `GET/POST /api/memory` 用独立 Bearer Token 读写同一张 `user_facts` 表，供外部工具同步长期记忆 |
 | 📊 管理面板 | AI 测试（Markdown 渲染）、MCP 管理、生成记录、视频任务、定时消息、用户事实 |
 | 🔑 多密钥重试 | API 密钥失败自动切换备用密钥 |
 | 🔐 扫码登录 | iLink 协议，凭证安全存储（支持多账号） |
@@ -196,6 +197,84 @@ cd newsnow
 | `mcp_servers` | **D1** | MCP 服务器配置 | ✅ 永久 |
 | `mcp_sessions` | **D1** | MCP 会话状态 | ✅ 永久 |
 | 配置/密钥 | **KV** | AI 配置、Admin 密码 | ✅ 永久 |
+| `user_facts` | **D1** | `remember_fact` 与记忆同步 API 共用的长期事实 | ✅ 永久 |
+
+---
+
+## 🔄 外部记忆同步 API（`/api/memory`）
+
+这是增量路由，不动现有微信对话、`remember_fact`、固定人设前缀和 DO/KV 的上下文缓存。它只访问 D1 `env.DB`（库名 `clawbot-logs`）的 `user_facts` 表：`user_id TEXT`、`fact TEXT`、`created_at INTEGER`、`updated_at INTEGER`，联合主键 `(user_id, fact)`。不会查询 `contexts`、聊天记录、配置或 API Key。
+
+### 1. 配置 Worker Secret
+
+生成一串高熵随机值作为独立同步令牌（不要用 `ADMIN_PASSWORD` 或 AI API Key）：
+
+```bash
+# 本地已登录 Wrangler、位于仓库目录时（会交互式提示粘贴值，不写入源码）
+npx wrangler secret put MEMORY_SYNC_TOKEN
+
+# 如需固定同步的用户身份（见下），可选：普通变量或 Secret 均可
+npx wrangler secret put MEMORY_SYNC_USER_ID
+
+# Secret 修改后重新部署 Worker（Dashboard 的 Variables 保存后按其版本流程生效）
+npx wrangler deploy
+```
+
+**Cloudflare Dashboard**：进入 *Workers & Pages → 选择你的 Worker → Settings → Variables and Secrets*，新增变量 `MEMORY_SYNC_TOKEN`，类型选 **Secret**（加密），粘贴随机令牌后保存/部署。不要把令牌写进 `wrangler.toml` 或提交到 Git。可选的 `MEMORY_SYNC_USER_ID` 是“当前用户”的 `user_facts.user_id`；可以设为普通变量/Secret，值可在管理后台「用户事实」里看到，或直接查 D1：`SELECT DISTINCT user_id FROM user_facts;`。
+
+### 2. 当前用户如何确定
+
+`user_facts` 按微信发送者 `user_id` 分命名空间，而请求体规范只要求 `fact` / `facts`。因此路由按以下顺序解析，**不需要为普通单用户实例增加配置**：
+
+1. 请求显式指定：`GET /api/memory?userId=...`，或 POST JSON 里加可选 `"userId": "..."`（不属于事实数据，不会写入 fact）。
+2. Worker 变量 `MEMORY_SYNC_USER_ID`（推荐多用户/空库的新实例固定它）。
+3. 若以上都没有，而 `user_facts` 恰好只有一个 `user_id`，自动使用这个唯一用户。
+4. 表里有多个用户又未指定：GET/POST 返回 `400 ambiguous_user_id`；空表且无固定身份时 GET 返回空列表，POST 返回 `400 user_id_required`（不会擅自写到别人的命名空间）。
+
+### 3. GET：读取当前用户事实
+
+```bash
+curl -sS "https://<你的 Worker 域名>/api/memory" \
+  -H "Authorization: Bearer $MEMORY_SYNC_TOKEN"
+```
+
+成功返回 `200`，只有事实文本和事实表自己的时间戳（没有 `user_id`、聊天内容、配置或路径）：
+
+```json
+{
+  "ok": true,
+  "count": 2,
+  "facts": [
+    { "fact": "用户叫小维，喜欢猫", "created_at": 1798548003123, "updated_at": 1798548003123 },
+    { "fact": "用户做后端开发", "created_at": 1798548030456, "updated_at": 1798548030456 }
+  ]
+}
+```
+
+### 4. POST：写入同一张 `user_facts`
+
+支持 `{ "fact": "..." }` 或 `{ "facts": ["...", "..."] }`，两者必须且只能提供其一：
+
+```bash
+curl -sS -X POST "https://<你的 Worker 域名>/api/memory" \
+  -H "Authorization: Bearer $MEMORY_SYNC_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"fact":"用户叫小维，喜欢猫"}'
+
+curl -sS -X POST "https://<你的 Worker 域名>/api/memory" \
+  -H "Authorization: Bearer $MEMORY_SYNC_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"facts":["用户叫小维，喜欢猫","用户做后端开发"]}'
+```
+
+成功返回 `{"ok":true,"count":<本次接受的唯一事实条数>}`。写入与 `remember_fact` 使用相同的 `INSERT INTO user_facts ... ON CONFLICT(user_id, fact) DO UPDATE SET updated_at = excluded.updated_at`：新事实 `created_at = updated_at = 写入时刻（毫秒）`；同用户完全相同的 `fact` **不会新增重复行**，保留原 `created_at`，只刷新 `updated_at`。同一请求中的重复项先 trim 再去重，空数组是无写入的 `count: 0`；跨请求去重由联合主键保证。每次最多 100 条，每条去除首尾空白后最长 500 字符（与现有 `remember_fact` 一致），任何无效项会使整批写入前被拒绝，不会部分写入。写入后，下一轮微信 AI 对话通过原来的 `loadFactsForUser` 即可读到，无需刷新缓存或重建表。
+
+### 5. 鉴权与错误
+
+- 两个方法都必须带 `Authorization: Bearer <MEMORY_SYNC_TOKEN>`；只接受 Worker Secret/env 中配置的令牌，不走管理员 Cookie/Basic Auth，也不接受 URL 传 token。
+- 未配置 `MEMORY_SYNC_TOKEN` → `503 {"ok":false,"error":"memory_sync_not_configured"}`（不会默认放行）；令牌缺失/错误 → `401 {"ok":false,"error":"unauthorized"}`，不泄露期望值，也不查询 D1。
+- 不支持的方法 → `405` 且 `Allow: GET, POST`；错误 body 不回显令牌、SQL、配置、路径或其他用户事实。所有响应 `Cache-Control: no-store`。
+- 其他校验错误统一 `400 {"ok":false,"error":"<代码>"}`，如 `invalid_json`、`provide_exactly_one_of_fact_or_facts`、`facts_must_be_an_array_of_strings`、`fact_must_not_be_empty`、`fact_too_long`、`too_many_facts`。数据库内部错误只返回 `500 {"ok":false,"error":"memory_storage_error"}`。
 
 ---
 
@@ -263,6 +342,10 @@ npx wrangler tail
 ---
 
 ## 📜 更新日志
+
+### 增量：外部记忆同步 API
+
+- 新增 Bearer 保护的 `GET/POST /api/memory`，直接读写 D1 `user_facts` 并与 `remember_fact` 共享数据；新增 Worker Secret `MEMORY_SYNC_TOKEN`（可选 `MEMORY_SYNC_USER_ID` 固定单用户身份），不改变原有微信对话、人设前缀、工具逻辑和缓存结构。
 
 ### v2.2（当前）
 
