@@ -16,7 +16,7 @@ export { uploadMediaToCdn, UploadMediaType } from "./cdn-upload";
 export { getSimpleUploadUrl, uploadFileSimple } from "./cdn-upload";
 export {
   sendTypingStatus, sendTextMessage, sendTextChunked, sendTextParagraphs, splitReplyParagraphs,
-  REPLY_PARAGRAPH_MIN_CHARS, REPLY_PARAGRAPH_DELAY_MS, sendMediaMessage,
+  REPLY_PARAGRAPH_MIN_CHARS, REPLY_PARAGRAPH_DELAY_MS, REPLY_MAX_PARAGRAPHS, sendMediaMessage,
   sendImageSimple, sendImageMessage, sendVideoMessage, sendFileFromUrl,
   uploadAndSendMedia, downloadImageFromCdn,
 } from "./ilink-send";

@@ -228,15 +228,26 @@ export async function sendTextChunked(
   return sent;
 }
 
-export const REPLY_PARAGRAPH_MIN_CHARS = 24;
+// Load's natural voice uses very short paragraphs ("在。" / "怎么了，维？").
+// Every explicit blank-line separator is therefore a separate bubble by
+// default. The legacy minChars argument remains opt-in only; production
+// delivery uses zero and never merges short paragraphs.
+export const REPLY_PARAGRAPH_MIN_CHARS = 0;
 export const REPLY_PARAGRAPH_DELAY_MS = 300;
+export const REPLY_MAX_PARAGRAPHS = 6;
 
 /**
  * Split only on real paragraph boundaries (blank/whitespace-only lines).
- * Single line breaks stay inside one bubble. Very short paragraphs are kept
- * with a neighbour so Load's clipped phrases do not become one-message spam.
+ * Single line breaks stay inside one bubble. Blank-line separated paragraphs
+ * stay separate even when they are only one or two characters. To avoid
+ * extreme spam, at most maxParagraphs bubbles are produced; any overflow is
+ * folded into the final bubble rather than dropping text.
  */
-export function splitReplyParagraphs(text: string, minChars: number = REPLY_PARAGRAPH_MIN_CHARS): string[] {
+export function splitReplyParagraphs(
+  text: string,
+  minChars: number = REPLY_PARAGRAPH_MIN_CHARS,
+  maxParagraphs: number = REPLY_MAX_PARAGRAPHS,
+): string[] {
   const normalized = String(text || "").replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").trim();
   if (!normalized) return [];
   const paragraphs = normalized
@@ -247,10 +258,10 @@ export function splitReplyParagraphs(text: string, minChars: number = REPLY_PARA
 
   const combined: string[] = [];
   let pending = "";
-  const threshold = Math.max(1, Number(minChars) || REPLY_PARAGRAPH_MIN_CHARS);
+  const threshold = Math.max(0, Number.isFinite(Number(minChars)) ? Number(minChars) : REPLY_PARAGRAPH_MIN_CHARS);
   for (const paragraph of paragraphs) {
     pending = pending ? pending + "\n\n" + paragraph : paragraph;
-    if (pending.length >= threshold) {
+    if (threshold <= 0 || pending.length >= threshold) {
       combined.push(pending);
       pending = "";
     }
@@ -259,7 +270,9 @@ export function splitReplyParagraphs(text: string, minChars: number = REPLY_PARA
     if (combined.length > 0) combined[combined.length - 1] += "\n\n" + pending;
     else combined.push(pending);
   }
-  return combined;
+  const limit = Math.max(1, Math.floor(Number(maxParagraphs) || REPLY_MAX_PARAGRAPHS));
+  if (combined.length <= limit) return combined;
+  return [...combined.slice(0, limit - 1), combined.slice(limit - 1).join("\n\n")];
 }
 
 /**
@@ -273,12 +286,13 @@ export async function sendTextParagraphs(
   toUserId: string,
   contextToken: string,
   text: string,
-  options: { maxLength?: number; minParagraphChars?: number; delayMs?: number } = {},
+  options: { maxLength?: number; minParagraphChars?: number; maxParagraphs?: number; delayMs?: number } = {},
 ): Promise<number> {
   const maxLength = options.maxLength ?? 4000;
   const minChars = options.minParagraphChars ?? REPLY_PARAGRAPH_MIN_CHARS;
+  const maxParagraphs = options.maxParagraphs ?? REPLY_MAX_PARAGRAPHS;
   const delayMs = options.delayMs ?? REPLY_PARAGRAPH_DELAY_MS;
-  const paragraphs = splitReplyParagraphs(text, minChars);
+  const paragraphs = splitReplyParagraphs(text, minChars, maxParagraphs);
   let sent = 0;
   for (let i = 0; i < paragraphs.length; i++) {
     sent += await sendTextChunked(creds, toUserId, contextToken, paragraphs[i], maxLength, delayMs);

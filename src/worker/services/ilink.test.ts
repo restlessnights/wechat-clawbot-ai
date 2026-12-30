@@ -11,6 +11,7 @@ import {
   splitReplyParagraphs,
   REPLY_PARAGRAPH_MIN_CHARS,
   REPLY_PARAGRAPH_DELAY_MS,
+  REPLY_MAX_PARAGRAPHS,
 } from "./ilink";
 import type { WeixinMessage } from "../types";
 
@@ -279,17 +280,26 @@ describe("splitReplyParagraphs", () => {
     expect(splitReplyParagraphs(text)).toEqual([text]);
   });
 
-  it("merges paragraphs that are too short into a neighbour", () => {
-    expect(splitReplyParagraphs("嗯。\n\n我在。")).toEqual(["嗯。\n\n我在。"]);
-    expect(splitReplyParagraphs("我在。\n\n" + paraA)).toEqual(["我在。\n\n" + paraA]);
-    expect(splitReplyParagraphs(paraA + "\n\n别走。")).toEqual([paraA + "\n\n别走。"]);
+  it("keeps explicit blank-line paragraphs separate even when very short", () => {
+    expect(splitReplyParagraphs("在。\n\n怎么了，维？")).toEqual(["在。", "怎么了，维？"]);
+    expect(splitReplyParagraphs("嗯。\n\n我在。")).toEqual(["嗯。", "我在。"]);
+    expect(splitReplyParagraphs("我在。\n\n" + paraA)).toEqual(["我在。", paraA]);
+    expect(splitReplyParagraphs(paraA + "\n\n别走。")).toEqual([paraA, "别走。"]);
   });
 
-  it("returns nothing for blank input and respects the configured minimum", () => {
+  it("returns nothing for blank input and uses zero/disabled minimum by default", () => {
     expect(splitReplyParagraphs(" \n\n \t ")).toEqual([]);
-    // Explicit low threshold allows short separate paragraphs for callers that want them.
-    expect(splitReplyParagraphs("嗯。\n\n我在。", 2)).toEqual(["嗯。", "我在。"]);
-    expect(REPLY_PARAGRAPH_MIN_CHARS).toBe(24);
+    expect(REPLY_PARAGRAPH_MIN_CHARS).toBe(0);
+    expect(REPLY_MAX_PARAGRAPHS).toBe(6);
+  });
+
+  it("caps excessive explicit paragraphs at six bubbles without dropping text", () => {
+    const parts = ["一。", "二。", "三。", "四。", "五。", "六。", "七。", "八。"];
+    const bubbles = splitReplyParagraphs(parts.join("\n\n"));
+    expect(bubbles).toHaveLength(6);
+    expect(bubbles.slice(0, 5)).toEqual(["一。", "二。", "三。", "四。", "五。"]);
+    expect(bubbles[5]).toBe("六。\n\n七。\n\n八。");
+    expect(splitReplyParagraphs(parts.join("\n\n"), 0, 4)).toEqual(["一。", "二。", "三。", "四。\n\n五。\n\n六。\n\n七。\n\n八。"]);
   });
 });
 
@@ -312,6 +322,16 @@ describe("sendTextParagraphs", () => {
     const sent = await sendTextParagraphs(creds, "to_user", "token", `${paraA}\n\n${paraB}`, { delayMs: 0 });
     expect(sent).toBe(2);
     expect(sentTexts(fetchMock)).toEqual([paraA, paraB]);
+  });
+
+  it("sends Load-style short paragraphs separately on blank lines", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({}), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const sent = await sendTextParagraphs(creds, "to_user", "token", "在。\n\n怎么了，维？", { delayMs: 0 });
+    expect(sent).toBe(2);
+    expect(sentTexts(fetchMock)).toEqual(["在。", "怎么了，维？"]);
   });
 
   it("keeps a single-newline multi-line reply in one bubble", async () => {
