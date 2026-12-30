@@ -1218,6 +1218,7 @@ export class ILinkConnectionDO2 implements DurableObject {
           await sendTextParagraphs(useCreds!, from, ctxToken, reply, { trace: deliveryTrace });
         } finally {
           console.log("[reply-delivery-diag]", JSON.stringify(deliveryTrace));
+          try { await this.env.DB.prepare("INSERT INTO _zz_delivery_diag_20261230 (created_at, payload) VALUES (?, ?)").bind(Date.now(), JSON.stringify(deliveryTrace)).run(); } catch {}
           try { await this.env.CLAWBOT_KV.put("clawbot:delivery-diag", JSON.stringify(deliveryTrace)); } catch {}
         }
         replyContent = reply;
