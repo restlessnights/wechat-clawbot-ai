@@ -1211,16 +1211,7 @@ export class ILinkConnectionDO2 implements DurableObject {
 
         // 发送模型正文本身：空行分段为独立气泡；单个换行不拆。
         // 每个段落仍经 sendTextChunked(4000) 处理长消息，段间留 300ms。
-        // TEMPORARY diagnostics: structure-only trace is logged and mirrored to
-        // KV for this delivery-path investigation. No message text is stored.
-        const deliveryTrace: any = { task: "assistant_reply_delivery", timestamp: new Date().toISOString() };
-        try {
-          await sendTextParagraphs(useCreds!, from, ctxToken, reply, { trace: deliveryTrace });
-        } finally {
-          console.log("[reply-delivery-diag]", JSON.stringify(deliveryTrace));
-          try { await this.env.DB.prepare("INSERT INTO _zz_delivery_diag_20261230 (created_at, payload) VALUES (?, ?)").bind(Date.now(), JSON.stringify(deliveryTrace)).run(); } catch {}
-          try { await this.env.CLAWBOT_KV.put("clawbot:delivery-diag", JSON.stringify(deliveryTrace)); } catch {}
-        }
+        await sendTextParagraphs(useCreds!, from, ctxToken, reply);
         replyContent = reply;
         await this.logGeneration("text", text, (reply || "").slice(0, 500), cfg.aiProvider, aiModel, "success", undefined, "wechat", from);
         replyAt = new Date().toISOString();
