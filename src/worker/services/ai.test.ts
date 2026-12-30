@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseApiUrl, formatToolContent, extractImageSize, isVagueFollowUp, filterBuiltinTools,
   tryQuickReply, isImageGenerationRequest, isVideoGenerationRequest, extractMediaPrompt,
-  extractVideoDuration, extractUrl,
+  extractVideoDuration, extractUrl, buildChatCompletionsUrl,
 } from "./ai";
 
 describe("parseApiUrl", () => {
@@ -29,6 +29,26 @@ describe("parseApiUrl", () => {
   it("should handle trailing slashes", () => {
     const result = parseApiUrl("https://api.openai.com/v1/chat/completions/");
     expect(result).toEqual({ base: "https://api.openai.com", version: "v1" });
+  });
+});
+
+describe("buildChatCompletionsUrl", () => {
+  it("appends the chat completions path to API-only bases", () => {
+    expect(buildChatCompletionsUrl("https://api.deepseek.com")).toBe("https://api.deepseek.com/chat/completions");
+    expect(buildChatCompletionsUrl("https://api.deepseek.com/")).toBe("https://api.deepseek.com/chat/completions");
+    expect(buildChatCompletionsUrl("https://api.deepseek.com/v1")).toBe("https://api.deepseek.com/v1/chat/completions");
+    expect(buildChatCompletionsUrl(" https://open.bigmodel.cn/api/paas/v4/ ")).toBe("https://open.bigmodel.cn/api/paas/v4/chat/completions");
+  });
+
+  it("does not append twice to an existing full endpoint", () => {
+    expect(buildChatCompletionsUrl("https://api.deepseek.com/chat/completions")).toBe("https://api.deepseek.com/chat/completions");
+    expect(buildChatCompletionsUrl("https://api.deepseek.com/v1/chat/completions/")).toBe("https://api.deepseek.com/v1/chat/completions");
+    expect(buildChatCompletionsUrl("https://api.openai.com/v1/chat/completions")).toBe("https://api.openai.com/v1/chat/completions");
+  });
+
+  it("keeps an empty value empty", () => {
+    expect(buildChatCompletionsUrl("")).toBe("");
+    expect(buildChatCompletionsUrl("   ")).toBe("");
   });
 });
 

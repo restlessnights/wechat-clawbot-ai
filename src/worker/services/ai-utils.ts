@@ -17,6 +17,16 @@ export function parseApiUrl(baseUrl: string): { base: string; version: string } 
   return { base: url, version: "v1" };
 }
 
+// Settings accepts either the API base (https://api.deepseek.com[/v1]) or a
+// previously saved full endpoint. Always send chat completions to the
+// endpoint itself; never depend on the host's behavior for a bare "/" POST.
+export function buildChatCompletionsUrl(baseUrl: string): string {
+  const trimmed = (baseUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
+  return trimmed + "/chat/completions";
+}
+
 export const TOOL_HONESTY_RULE =
   "【重要规则】当用户请求需要调用工具来完成操作（查询数据、修改配置、发送消息、创建定时任务等）时，必须实际调用对应工具。" +
   "只有在工具调用成功且返回成功结果时，才能声称操作已完成。\n" +

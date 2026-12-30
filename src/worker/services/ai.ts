@@ -29,6 +29,7 @@ import {
   tryQuickReply,
   isVagueFollowUp,
   parseApiUrl,
+  buildChatCompletionsUrl,
 } from "./ai-utils";
 import { loadFactsForUser, factsToPrompt } from "./facts";
 import {
@@ -38,7 +39,7 @@ import {
 } from "./ai-tools";
 
 // ========== 重新导出（保持对外 API 兼容：ilink-do.ts / routes / 测试直接 import ./ai）==========
-export { parseApiUrl, tryQuickReply, isVagueFollowUp, filterBuiltinTools, DEFAULT_SYSTEM_PROMPT, TOOL_HONESTY_RULE } from "./ai-utils";
+export { parseApiUrl, buildChatCompletionsUrl, tryQuickReply, isVagueFollowUp, filterBuiltinTools, DEFAULT_SYSTEM_PROMPT, TOOL_HONESTY_RULE } from "./ai-utils";
 export { BUILTIN_TOOLS, executeBuiltinTool, formatToolContent } from "./ai-tools";
 export {
   isImageGenerationRequest, isVideoGenerationRequest, extractMediaPrompt,
@@ -79,7 +80,7 @@ async function callOpenAICompatible(params: {
   // 浏览器绑定（用于搜索兜底，Cloudflare Browser Run）
   browserBinding?: any;
 }): Promise<{ reply: string; toolResults: string[] }> {
-  const url = params.baseUrl.trim().replace(/\/+$/, "");
+  const url = buildChatCompletionsUrl(params.baseUrl);
 
   const body: any = {
     model: params.model,
@@ -270,7 +271,7 @@ async function summarizeMessages(
 
     if (!baseUrl || !apiKey) return null;
 
-    const resp = await fetch(baseUrl.trim().replace(/\/+$/, ""), {
+    const resp = await fetch(buildChatCompletionsUrl(baseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
       body: JSON.stringify({
