@@ -158,7 +158,9 @@ export async function handleMemory(request: Request, env: Env): Promise<Response
     if (error instanceof MemoryApiError) {
       return json({ ok: false, error: error.message }, error.status);
     }
-    // Do not put SQL, D1 contents, headers or tokens into an error response.
+    // Log the underlying error server-side for Workers Observability, but never
+    // put SQL, D1 contents, headers or tokens into the public error response.
+    console.error("[memory-sync] storage error", error instanceof Error ? error.message : String(error));
     return json({ ok: false, error: "memory_storage_error" }, 500);
   }
 }

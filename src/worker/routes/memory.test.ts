@@ -21,6 +21,9 @@ class FakeD1 {
   async exec(query: string) {
     this.sql.push(query);
     if (this.failWith) throw this.failWith;
+    // The real D1 exec splits on newlines: emulate the production regression
+    // where a multi-line CREATE ended with "incomplete input: SQLITE_ERROR".
+    if (/[\r\n]/.test(query)) throw new Error("D1_EXEC_ERROR: Error in line 1: incomplete input: SQLITE_ERROR");
     if (!/CREATE TABLE IF NOT EXISTS user_facts/i.test(query)) throw new Error("unexpected DDL: " + query);
     if (!/user_id\s+TEXT\s+NOT\s+NULL/i.test(query) || !/PRIMARY KEY \(user_id, fact\)/i.test(query)) {
       throw new Error("unexpected user_facts DDL");

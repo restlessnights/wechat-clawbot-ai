@@ -19,15 +19,12 @@ export interface SyncFact {
 }
 
 export async function ensureFactsTable(db: D1Database): Promise<void> {
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS user_facts (
-      user_id TEXT NOT NULL,
-      fact TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      PRIMARY KEY (user_id, fact)
-    )
-  `);
+  // Keep this DDL on one line. D1Database.exec() splits input into separate
+  // statements; the old multi-line CREATE produced
+  // "D1_EXEC_ERROR: Error in line 1 ... incomplete input: SQLITE_ERROR".
+  await db.exec(
+    "CREATE TABLE IF NOT EXISTS user_facts (user_id TEXT NOT NULL, fact TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, fact))"
+  );
 }
 
 export async function loadFactsForUser(db: D1Database, userId: string): Promise<UserFact[]> {

@@ -205,6 +205,8 @@ cd newsnow
 
 这是增量路由，不动现有微信对话、`remember_fact`、固定人设前缀和 DO/KV 的上下文缓存。它只访问 D1 `env.DB`（库名 `clawbot-logs`）的 `user_facts` 表：`user_id TEXT`、`fact TEXT`、`created_at INTEGER`、`updated_at INTEGER`，联合主键 `(user_id, fact)`。不会查询 `contexts`、聊天记录、配置或 API Key。
 
+上线前必须确认远程 D1 已执行 `migrations/0002_user_facts.sql`（`wrangler d1 migrations apply clawbot-logs --remote`）。仅依赖运行时的 `ensureFactsTable()` 不足以保证表已迁移；该函数的建表 DDL 也必须保持单行，因为 `D1Database.exec()` 会按行拆成多条语句，多行 `CREATE TABLE` 会触发 `D1_EXEC_ERROR ... incomplete input: SQLITE_ERROR`。
+
 ### 1. 配置 Worker Secret
 
 生成一串高熵随机值作为独立同步令牌（不要用 `ADMIN_PASSWORD` 或 AI API Key）：
@@ -346,12 +348,13 @@ npx wrangler tail
 ### 增量：外部记忆同步 API
 
 - 新增 Bearer 保护的 `GET/POST /api/memory`，直接读写 D1 `user_facts` 并与 `remember_fact` 共享数据；新增 Worker Secret `MEMORY_SYNC_TOKEN`（可选 `MEMORY_SYNC_USER_ID` 固定单用户身份），不改变原有微信对话、人设前缀、工具逻辑和缓存结构。
+- 新增 `migrations/0002_user_facts.sql`，修复 `ensureFactsTable()` 多行 DDL 在远程 D1 上的 `D1_EXEC_ERROR`；未捕获的服务端错误现在会记录到 Workers Observability，公开响应仍只返回通用错误码。
 
 ### v2.2（当前）
 
 - ⏰ **定时提醒**：`/提醒 30分钟后 该喝水了`、`/提醒 每天早上8点 新闻`、`/提醒列表`、`/提醒取消 编号`；基于 DO 原生 Alarms 精确到点触发，循环提醒自动重排
 - 🧠 **用户事实记忆**：新增 `remember_fact` 内置工具，AI 主动保存长期事实并注入 system prompt；后台「用户事实」面板人工治理
-- 📝 **schema 扩展**：新增 `scheduled_messages`、`user_facts` 两张 D1 表（`CREATE TABLE IF NOT EXISTS` 自动建表，无需手动迁移）
+- 📝 **schema 扩展**：新增 `scheduled_messages`、`user_facts` 两张 D1 表（生产环境请通过 `migrations/` 中的 SQL 应用，不要只依赖运行时自动建表）
 
 ### v2.1（当前）
 
