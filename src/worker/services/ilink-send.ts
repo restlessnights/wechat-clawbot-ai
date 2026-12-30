@@ -199,6 +199,7 @@ export async function sendTextChunked(
   contextToken: string,
   text: string,
   maxLength: number = 4000,
+  delayMs: number = 0,
 ): Promise<number> {
   if (text.length <= maxLength) {
     await sendTextMessage(creds, toUserId, contextToken, text);
@@ -211,15 +212,80 @@ export async function sendTextChunked(
   }
 
   let sent = 0;
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
     try {
       await sendTextMessage(creds, toUserId, contextToken, chunk);
       sent++;
     } catch (e: any) {
       Logger.warn("[iLink] Chunk send failed, continuing", { error: e?.message, sent, total: chunks.length });
     }
+    if (delayMs > 0 && i < chunks.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
   Logger.info(`[iLink] Message chunked`, { total: text.length, chunks: chunks.length, sent });
+  return sent;
+}
+
+export const REPLY_PARAGRAPH_MIN_CHARS = 24;
+export const REPLY_PARAGRAPH_DELAY_MS = 300;
+
+/**
+ * Split only on real paragraph boundaries (blank/whitespace-only lines).
+ * Single line breaks stay inside one bubble. Very short paragraphs are kept
+ * with a neighbour so Load's clipped phrases do not become one-message spam.
+ */
+export function splitReplyParagraphs(text: string, minChars: number = REPLY_PARAGRAPH_MIN_CHARS): string[] {
+  const normalized = String(text || "").replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").trim();
+  if (!normalized) return [];
+  const paragraphs = normalized
+    .split(/\n[ \t]*\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (paragraphs.length <= 1) return paragraphs;
+
+  const combined: string[] = [];
+  let pending = "";
+  const threshold = Math.max(1, Number(minChars) || REPLY_PARAGRAPH_MIN_CHARS);
+  for (const paragraph of paragraphs) {
+    pending = pending ? pending + "\n\n" + paragraph : paragraph;
+    if (pending.length >= threshold) {
+      combined.push(pending);
+      pending = "";
+    }
+  }
+  if (pending) {
+    if (combined.length > 0) combined[combined.length - 1] += "\n\n" + pending;
+    else combined.push(pending);
+  }
+  return combined;
+}
+
+/**
+ * Deliver an assistant reply as sequential iLink text messages, one per
+ * paragraph. Each paragraph still goes through sendTextChunked(..., 4000),
+ * so an individual paragraph longer than 4000 chars keeps the original
+ * chunking. Every adjacent WeChat message is separated by delayMs.
+ */
+export async function sendTextParagraphs(
+  creds: ILinkCredentials,
+  toUserId: string,
+  contextToken: string,
+  text: string,
+  options: { maxLength?: number; minParagraphChars?: number; delayMs?: number } = {},
+): Promise<number> {
+  const maxLength = options.maxLength ?? 4000;
+  const minChars = options.minParagraphChars ?? REPLY_PARAGRAPH_MIN_CHARS;
+  const delayMs = options.delayMs ?? REPLY_PARAGRAPH_DELAY_MS;
+  const paragraphs = splitReplyParagraphs(text, minChars);
+  let sent = 0;
+  for (let i = 0; i < paragraphs.length; i++) {
+    sent += await sendTextChunked(creds, toUserId, contextToken, paragraphs[i], maxLength, delayMs);
+    if (delayMs > 0 && i < paragraphs.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
   return sent;
 }
 

@@ -4,7 +4,7 @@
 
 import { Logger } from "../utils/error";
 import { generateSessionToken } from "../utils";
-import { getUpdates, sendTextMessage, sendTextChunked, sendTypingStatus, extractMessageText, getQRCodeStatus, sendImageMessage, sendVideoMessage, sendImageSimple, uploadAndSendMedia, MessageType, MessageItemType, downloadImageFromCdn } from "./ilink";
+import { getUpdates, sendTextMessage, sendTextChunked, sendTextParagraphs, sendTypingStatus, extractMessageText, getQRCodeStatus, sendImageMessage, sendVideoMessage, sendImageSimple, uploadAndSendMedia, MessageType, MessageItemType, downloadImageFromCdn } from "./ilink";
 import { callAIWithContext, isImageGenerationRequest, isVideoGenerationRequest, extractMediaPrompt, extractImageSize, extractVideoDuration, extractUrl, generateImage, submitVideoTask } from "./ai";
 import { sendWebhook } from "./webhook";
 import { clearContextSQLite, clearContextD1 } from "./context";
@@ -1209,9 +1209,9 @@ export class ILinkConnectionDO2 implements DurableObject {
           this.env.DB
         );
 
-        // 发送模型正文本身；不要把 provider/model 来源脚注拼进用户可见回复。
-        // provider/model 仍照常写入生成日志，不改变文本分段或媒体发送。
-        await sendTextChunked(useCreds!, from, ctxToken, reply);
+        // 发送模型正文本身：空行分段为独立气泡；单个换行不拆。
+        // 每个段落仍经 sendTextChunked(4000) 处理长消息，段间留 300ms。
+        await sendTextParagraphs(useCreds!, from, ctxToken, reply);
         replyContent = reply;
         await this.logGeneration("text", text, (reply || "").slice(0, 500), cfg.aiProvider, aiModel, "success", undefined, "wechat", from);
         replyAt = new Date().toISOString();

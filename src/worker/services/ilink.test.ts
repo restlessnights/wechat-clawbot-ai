@@ -7,6 +7,10 @@ import {
   translateEmoji,
   extractMessageText,
   sendTextChunked,
+  sendTextParagraphs,
+  splitReplyParagraphs,
+  REPLY_PARAGRAPH_MIN_CHARS,
+  REPLY_PARAGRAPH_DELAY_MS,
 } from "./ilink";
 import type { WeixinMessage } from "../types";
 
@@ -258,5 +262,95 @@ describe("sendTextChunked", () => {
     const sent = await sendTextChunked(creds, "to_user", "token", "a".repeat(10000), 4000);
     // 3 chunks，1 个失败（含重试 2 次），2 个成功
     expect(sent).toBe(2);
+  });
+});
+
+describe("splitReplyParagraphs", () => {
+  const paraA = "第一段内容。".repeat(6); // 36 chars, substantive paragraph
+  const paraB = "第二段内容。".repeat(6);
+
+  it("splits only blank-line paragraph boundaries and preserves their order", () => {
+    expect(splitReplyParagraphs(`${paraA}\r\n\r\n${paraB}`)).toEqual([paraA, paraB]);
+    expect(splitReplyParagraphs(`${paraA}\n   \t\n\n${paraB}`)).toEqual([paraA, paraB]);
+  });
+
+  it("does not blindly split single line breaks", () => {
+    const text = `${paraA}\n这是紧接上一段的短句。\n${paraB}`;
+    expect(splitReplyParagraphs(text)).toEqual([text]);
+  });
+
+  it("merges paragraphs that are too short into a neighbour", () => {
+    expect(splitReplyParagraphs("嗯。\n\n我在。")).toEqual(["嗯。\n\n我在。"]);
+    expect(splitReplyParagraphs("我在。\n\n" + paraA)).toEqual(["我在。\n\n" + paraA]);
+    expect(splitReplyParagraphs(paraA + "\n\n别走。")).toEqual([paraA + "\n\n别走。"]);
+  });
+
+  it("returns nothing for blank input and respects the configured minimum", () => {
+    expect(splitReplyParagraphs(" \n\n \t ")).toEqual([]);
+    // Explicit low threshold allows short separate paragraphs for callers that want them.
+    expect(splitReplyParagraphs("嗯。\n\n我在。", 2)).toEqual(["嗯。", "我在。"]);
+    expect(REPLY_PARAGRAPH_MIN_CHARS).toBe(24);
+  });
+});
+
+describe("sendTextParagraphs", () => {
+  const creds = { botToken: "token", baseUrl: "https://ilinkai.weixin.qq.com", userId: "user" } as any;
+  const paraA = "第一段内容。".repeat(6);
+  const paraB = "第二段内容。".repeat(6);
+
+  function sentTexts(fetchMock: ReturnType<typeof vi.fn>) {
+    return fetchMock.mock.calls
+      .filter(([url]) => String(url).includes("sendmessage"))
+      .map(([, init]: any) => JSON.parse(String(init.body)).msg.item_list[0].text_item.text);
+  }
+
+  it("sends each substantive paragraph as its own sequential WeChat message", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({}), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const sent = await sendTextParagraphs(creds, "to_user", "token", `${paraA}\n\n${paraB}`, { delayMs: 0 });
+    expect(sent).toBe(2);
+    expect(sentTexts(fetchMock)).toEqual([paraA, paraB]);
+  });
+
+  it("keeps a single-newline multi-line reply in one bubble", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({}), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const reply = `${paraA}\n短句一。\n${paraB}`;
+    expect(await sendTextParagraphs(creds, "to_user", "token", reply, { delayMs: 0 })).toBe(1);
+    expect(sentTexts(fetchMock)).toEqual([reply]);
+  });
+
+  it("preserves the existing 4000-character chunking for a long paragraph", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({}), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const long = "x".repeat(5000);
+    const sent = await sendTextParagraphs(creds, "to_user", "token", `${paraA}\n\n${long}\n\n${paraB}`, { delayMs: 0 });
+    expect(sent).toBe(4); // A, long chunk1(4000), long chunk2(1000), B
+    const texts = sentTexts(fetchMock);
+    expect(texts.map((x: string) => x.length)).toEqual([paraA.length, 4000, 1000, paraB.length]);
+    expect(texts[0]).toBe(paraA);
+    expect(texts[1] + texts[2]).toBe(long);
+    expect(texts[3]).toBe(paraB);
+  });
+
+  it("defaults to 300ms spacing and does not send the next paragraph before the timer", async () => {
+    const times: number[] = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("sendmessage")) times.push(Date.now());
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(REPLY_PARAGRAPH_DELAY_MS).toBe(300);
+    const sent = await sendTextParagraphs(creds, "to_user", "token", `${paraA}\n\n${paraB}`, { delayMs: 40 });
+    expect(sent).toBe(2);
+    expect(times).toHaveLength(2);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(30);
+    expect(sentTexts(fetchMock)).toEqual([paraA, paraB]);
   });
 });
