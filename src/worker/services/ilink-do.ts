@@ -1209,10 +1209,9 @@ export class ILinkConnectionDO2 implements DurableObject {
           this.env.DB
         );
 
-        // 发送回复（自动分段）+ AI 信息
-        const aiInfo = `🤖 ${cfg.aiProvider} · ${aiModel}`;
-        const fullReply = `${reply}\n\n— ${aiInfo}`;
-        await sendTextChunked(useCreds!, from, ctxToken, fullReply);
+        // 发送模型正文本身；不要把 provider/model 来源脚注拼进用户可见回复。
+        // provider/model 仍照常写入生成日志，不改变文本分段或媒体发送。
+        await sendTextChunked(useCreds!, from, ctxToken, reply);
         replyContent = reply;
         await this.logGeneration("text", text, (reply || "").slice(0, 500), cfg.aiProvider, aiModel, "success", undefined, "wechat", from);
         replyAt = new Date().toISOString();
