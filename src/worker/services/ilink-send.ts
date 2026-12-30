@@ -160,11 +160,15 @@ export async function sendTypingStatus(
 
 // ========== 发送消息 ==========
 
+// TEMPORARY delivery diagnostics: metadata only, never message text.
+type DeliveryTrace = Record<string, any>;
+
 export async function sendTextMessage(
   creds: ILinkCredentials,
   toUserId: string,
   contextToken: string,
   text: string,
+  trace?: DeliveryTrace,
 ): Promise<void> {
   const msg: WeixinMessage = {
     from_user_id: creds.userId || "",
@@ -176,10 +180,42 @@ export async function sendTextMessage(
     item_list: [{ type: MessageItemType.TEXT, text_item: { text } }],
   };
   
-  const response = await withRetry(
-    () => post(creds, "ilink/bot/sendmessage", { msg }, DEFAULT_API_MS),
-    { retries: 2, baseDelayMs: 500, shouldRetry: (error) => !(error instanceof ClawBotError && error.code === 'ILINK_SESSION_TIMEOUT') }
-  );
+  const callTrace: any = trace ? {
+    callIndex: trace.sendMessageCalls.length,
+    startedAt: Date.now(),
+    attemptTimestamps: [] as number[],
+  } : null;
+  if (trace) trace.sendMessageCalls.push(callTrace);
+  let response: any;
+  try {
+    response = await withRetry(
+      () => {
+        if (callTrace) callTrace.attemptTimestamps.push(Date.now());
+        return post(creds, "ilink/bot/sendmessage", { msg }, DEFAULT_API_MS);
+      },
+      { retries: 2, baseDelayMs: 500, shouldRetry: (error) => !(error instanceof ClawBotError && error.code === 'ILINK_SESSION_TIMEOUT') }
+    );
+    if (callTrace) {
+      callTrace.result = {
+        ok: true,
+        receivedAt: Date.now(),
+        attemptCount: callTrace.attemptTimestamps.length,
+        ret: response && typeof response === "object" && typeof response.ret === "number" ? response.ret : null,
+        errcode: response && typeof response === "object" && typeof response.errcode === "number" ? response.errcode : null,
+        responseKeys: response && typeof response === "object" ? Object.keys(response) : [],
+      };
+    }
+  } catch (e: any) {
+    if (callTrace) {
+      callTrace.result = {
+        ok: false,
+        receivedAt: Date.now(),
+        attemptCount: callTrace.attemptTimestamps.length,
+        errorType: e?.name || "Error",
+      };
+    }
+    throw e;
+  }
   
   if (response && typeof response === 'object') {
     if (response.ret !== undefined && response.ret !== 0) {
@@ -200,10 +236,25 @@ export async function sendTextChunked(
   text: string,
   maxLength: number = 4000,
   delayMs: number = 0,
+  trace?: DeliveryTrace,
 ): Promise<number> {
+  const callTrace: any = trace ? {
+    callIndex: trace.sendTextChunkedCalls.length,
+    startedAt: Date.now(),
+    textLength: text.length,
+    maxLength,
+    delayMs,
+  } : null;
+  if (trace) trace.sendTextChunkedCalls.push(callTrace);
   if (text.length <= maxLength) {
-    await sendTextMessage(creds, toUserId, contextToken, text);
-    return 1;
+    try {
+      await sendTextMessage(creds, toUserId, contextToken, text, trace);
+      if (callTrace) { callTrace.result = 1; callTrace.endedAt = Date.now(); }
+      return 1;
+    } catch (e: any) {
+      if (callTrace) { callTrace.errorType = e?.name || "Error"; callTrace.endedAt = Date.now(); }
+      throw e;
+    }
   }
 
   const chunks: string[] = [];
@@ -215,7 +266,7 @@ export async function sendTextChunked(
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     try {
-      await sendTextMessage(creds, toUserId, contextToken, chunk);
+      await sendTextMessage(creds, toUserId, contextToken, chunk, trace);
       sent++;
     } catch (e: any) {
       Logger.warn("[iLink] Chunk send failed, continuing", { error: e?.message, sent, total: chunks.length });
@@ -224,6 +275,7 @@ export async function sendTextChunked(
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
+  if (callTrace) { callTrace.result = sent; callTrace.endedAt = Date.now(); }
   Logger.info(`[iLink] Message chunked`, { total: text.length, chunks: chunks.length, sent });
   return sent;
 }
@@ -286,16 +338,29 @@ export async function sendTextParagraphs(
   toUserId: string,
   contextToken: string,
   text: string,
-  options: { maxLength?: number; minParagraphChars?: number; maxParagraphs?: number; delayMs?: number } = {},
+  options: { maxLength?: number; minParagraphChars?: number; maxParagraphs?: number; delayMs?: number; trace?: DeliveryTrace } = {},
 ): Promise<number> {
   const maxLength = options.maxLength ?? 4000;
   const minChars = options.minParagraphChars ?? REPLY_PARAGRAPH_MIN_CHARS;
   const maxParagraphs = options.maxParagraphs ?? REPLY_MAX_PARAGRAPHS;
   const delayMs = options.delayMs ?? REPLY_PARAGRAPH_DELAY_MS;
   const paragraphs = splitReplyParagraphs(text, minChars, maxParagraphs);
+  const trace = options.trace;
+  if (trace) {
+    const normalized = String(text || "").replace(/\r\n?/g, "\n");
+    trace.replyStructure = {
+      length: String(text || "").length,
+      jsonShapeNonNewlinesAsDots: JSON.stringify(normalized.replace(/[^\n]/g, "\u00b7")),
+      newlineRunLengths: Array.from(normalized.matchAll(/\n+/g), (m) => m[0].length),
+      hasBlankLine: /\n[ \t]*\n/.test(normalized),
+    };
+    trace.split = { count: paragraphs.length, paragraphCharLengths: paragraphs.map((p) => p.length) };
+    trace.sendTextChunkedCalls = [];
+    trace.sendMessageCalls = [];
+  }
   let sent = 0;
   for (let i = 0; i < paragraphs.length; i++) {
-    sent += await sendTextChunked(creds, toUserId, contextToken, paragraphs[i], maxLength, delayMs);
+    sent += await sendTextChunked(creds, toUserId, contextToken, paragraphs[i], maxLength, delayMs, trace);
     if (delayMs > 0 && i < paragraphs.length - 1) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
