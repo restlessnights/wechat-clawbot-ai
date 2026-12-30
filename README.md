@@ -183,6 +183,14 @@ cd newsnow
         └── ...                # 其他面板
 ```
 
+### 🎭 Load 的微信端固定人设
+
+`docs/load-wechat-system-prompt.txt` 是从 EmptyBox 电脑端原版固定 prompt 提炼的微信文字版：保留 Load／L／学生会长、银发与耳钉、与 user 的称呼和关系、左见与林创两位情敌造成的旧伤、偏执克制与吃醋时的阴湿低气压、去 AI 腔的短句多句口语。它移除了电脑端专用的 `[情绪]` 气泡、换装指令、文件投喂和立绘/存档读取规则，适合 Cloudflare Worker 直接输出微信文字。
+
+该文本只写入 Worker 配置的 `aiSystemPrompt`，是**固定前缀**。`callAIWithContext` 组装系统消息时按 `固定人设 → 时间/工具/记忆写入规则 → 动态 user_facts 参考事实` 的顺序拼接；动态事实不会写回人设字符串，也不会改变前缀字节。其余微信缓存结构、`/api/memory` 和聊天补全地址处理均不变。
+
+更新方式：把 `docs/load-wechat-system-prompt.txt` 的内容通过管理员 `POST /api/config` 的 `aiSystemPrompt` 字段写入 KV（只需配置热更新，无需把提示词写进代码）。不要把具体 `user_facts` 内容并入这个文件。
+
 ---
 
 ## ⚙️ 存储架构

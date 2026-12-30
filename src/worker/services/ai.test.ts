@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseApiUrl, formatToolContent, extractImageSize, isVagueFollowUp, filterBuiltinTools,
   tryQuickReply, isImageGenerationRequest, isVideoGenerationRequest, extractMediaPrompt,
-  extractVideoDuration, extractUrl, buildChatCompletionsUrl,
+  extractVideoDuration, extractUrl, buildChatCompletionsUrl, composePersonaSystemMessage,
 } from "./ai";
 
 describe("parseApiUrl", () => {
@@ -49,6 +49,27 @@ describe("buildChatCompletionsUrl", () => {
   it("keeps an empty value empty", () => {
     expect(buildChatCompletionsUrl("")).toBe("");
     expect(buildChatCompletionsUrl("   ")).toBe("");
+  });
+});
+
+describe("composePersonaSystemMessage", () => {
+  it("keeps the fixed persona at byte zero and appends dynamic material after it", () => {
+    const persona = "你是 Load，学生会长。";
+    const rules = "当前时间: 现在。";
+    const facts = "【关于用户的已知事实】\n- 用户喜欢猫。";
+    const result = composePersonaSystemMessage(persona, rules, facts);
+    expect(result.startsWith(persona)).toBe(true);
+    expect(result).toBe(persona + "\n\n" + rules + "\n\n" + facts);
+    expect(result.indexOf(persona)).toBe(0);
+    expect(result.indexOf(rules)).toBeGreaterThan(persona.length);
+    expect(result.indexOf(facts)).toBeGreaterThan(result.indexOf(rules));
+    expect(persona).not.toContain(facts);
+  });
+
+  it("omits an empty facts reference without perturbing the fixed prefix", () => {
+    const persona = "你是 Load。";
+    expect(composePersonaSystemMessage(persona, "工具规则", "")).toBe(persona + "\n\n工具规则");
+    expect(composePersonaSystemMessage(persona, "工具规则", undefined)).toBe(persona + "\n\n工具规则");
   });
 });
 

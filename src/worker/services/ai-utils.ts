@@ -27,6 +27,15 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
   return trimmed + "/chat/completions";
 }
 
+// Keep the editable Load persona at byte 0 of the system message so prompt
+// caching can reuse that stable prefix. Time/tool rules and the separate
+// facts reference are dynamic suffixes; never concatenate facts into persona.
+export function composePersonaSystemMessage(fixedPersona: string, runtimeRules: string, factsReference?: string): string {
+  return [fixedPersona, runtimeRules, factsReference]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join("\n\n");
+}
+
 export const TOOL_HONESTY_RULE =
   "【重要规则】当用户请求需要调用工具来完成操作（查询数据、修改配置、发送消息、创建定时任务等）时，必须实际调用对应工具。" +
   "只有在工具调用成功且返回成功结果时，才能声称操作已完成。\n" +
